@@ -1,4 +1,4 @@
-#pip install pymodbus
+#py -m pip install pymodbus
 #pip install gpiozero
 #pip install pyserial
 #pip install smtplib
@@ -348,6 +348,7 @@ def poll_sdi12_bus(timestamp):
                 sensor_type = info["type"]
 
                 # Layer 2: Per-sensor failure (logs and continues to next sensor)
+                raw = ""
                 try:
                     ser.reset_input_buffer()
                     ser.write(f"{addr}M!\r\n".encode())
@@ -824,7 +825,7 @@ def main():
             time.sleep(5.0)
 
             # 2. Check high-level float switch before starting pump
-            if not high_float_switch.is_pressed:
+            if not high_float_switch.value:
                 record_alert(
                     cursor,
                     "TANK_HIGH_FLOAT",
@@ -850,7 +851,7 @@ def main():
                 baseline_level, _ = read_cs451_tank_level()
 
                 while (time.time() - fill_start) < MAX_FILL_SECONDS:
-                    if not high_float_switch.is_pressed:
+                    if not high_float_switch.value:
                         set_actuator(
                             cursor,
                             pump_relay,
@@ -967,7 +968,7 @@ def main():
             for row in rows_to_insert:
                 if row[1] == "ysi_bubbler":
                     stream_water_level = row[5]
-                elif row == "hach_solitax":
+                elif row[1] == "hach_solitax":
                     current_turbidity = row[6]
                 elif row[1] == TRAILER_TEMP_SENSOR_ID:
                     trailer_temp_c = row[4]
