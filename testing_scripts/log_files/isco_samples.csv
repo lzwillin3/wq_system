@@ -1,0 +1,6 @@
+timestamp,trigger_source,bottle_num,bottle_volume_after_ml,requested_volume_ml,actual_volume_ml,attempt,success,sor_code,sor_description,isco_id,isco_time,raw_response
+2026-12-07T23:41:34,CLI,1,0,150,0,0,False,NO_WAKE,Failed to wake ISCO 6712,,,
+2026-12-07T23:47:00,CLI,1,0,150,200,1,False,2,Liquid lost during sample,1493719765,46364.02965,"MO,6712,ID,1493719765,TI,46364.02965,STS,1,STI,46363.94780,BTL,1,SVO,200,SOR,2,CS,4503"
+2026-12-07T23:47:11,CLI,1,0,150,150,2,False,-1,Unknown SOR code (-1),,,"BTL,1,SVO,150,CS,1043"
+2026-12-08T10:40:51,CLI,1,0,150,150,1,False,3,Pump timeout,1493719765,46364.48370,"MO,6712,ID,1493719765,TI,46364.48370,STS,1,STI,46364.02991,BTL,1,SVO,150,SOR,3,CS,4502"
+2026-12-08T10:41:01,CLI,1,0,150,150,2,False,-1,Unknown SOR code (-1),,,"BTL,1,SVO,150,CS,1043"

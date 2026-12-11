@@ -7,12 +7,14 @@ import sys
 import threading
 import time
 from datetime import datetime
+from typing import Union
 
 import serial
 from gpiozero import LED, Button
 
 # --- Hardware & Serial Configuration ---
-SERIAL_PORT = "/dev/serial0"
+#SERIAL_PORT = "/dev/serial0"
+SERIAL_PORT = "/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_BG04FVDI-if00-port0"
 BAUD_RATE = 9600
 
 RESET_BUTTON_GPIO = 17    # Physical Pin 11 -> GND (Resets bottle counter to #1)
@@ -24,9 +26,9 @@ RED_LED_GPIO = 23         # Physical Pin 16 -> 330Ω -> LED -> GND (Rack Full / 
 TOTAL_BOTTLES = 24          # 1, 2, 4, 8, 12, or 24 depending on your 6712 distributor rack
 BOTTLE_CAPACITY_ML = 1000   # Max mL per bottle before advancing to the next bottle
 
-STATE_FILE = "bottle_state.json"
-LOG_FILE = "isco_sampler.log"
-CSV_FILE = "isco_samples.csv"
+STATE_FILE = "log_files/bottle_state.json"
+LOG_FILE = "log_files/isco_sampler.log"
+CSV_FILE = "log_files/isco_samples.csv"
 
 CSV_HEADERS = [
     "timestamp",
@@ -120,7 +122,7 @@ class BottleTracker:
         state_file: str,
         total_bottles: int,
         bottle_capacity_ml: int,
-        indicator: StatusIndicator | None = None,
+        indicator: Union[StatusIndicator, None] = None,
     ):
         self.state_file = state_file
         self.total_bottles = total_bottles
@@ -173,7 +175,7 @@ class BottleTracker:
         if self.indicator:
             self.indicator.clear_error(rack_full=False)
 
-    def get_target_bottle(self, requested_ml: int) -> tuple[int | None, int]:
+    def get_target_bottle(self, requested_ml: int) -> tuple[Union[int, None], int]:
         with self.lock:
             if self.state.get("rack_full"):
                 return None, 0

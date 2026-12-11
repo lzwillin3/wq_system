@@ -1,0 +1,94 @@
+2026-12-07 23:34:13,667 [INFO] [CLI] Targeting Bottle #1 (Current volume: 0/1000 mL)
+2026-12-07 23:34:13,668 [ERROR] Unexpected error during sample cycle
+Traceback (most recent call last):
+  File "/usr/lib/python3/dist-packages/serial/serialposix.py", line 322, in open
+    self.fd = os.open(self.portstr, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+FileNotFoundError: [Errno 2] No such file or directory: '/dev/serial0'
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/f2f/Documents/wq_system/isco_controller.py", line 311, in take_tracked_sample
+    with serial.Serial(
+  File "/usr/lib/python3/dist-packages/serial/serialutil.py", line 244, in __init__
+    self.open()
+  File "/usr/lib/python3/dist-packages/serial/serialposix.py", line 325, in open
+    raise SerialException(msg.errno, "could not open port {}: {}".format(self._port, msg))
+serial.serialutil.SerialException: [Errno 2] could not open port /dev/serial0: [Errno 2] No such file or directory: '/dev/serial0'
+2026-12-07 23:37:56,373 [INFO] [CLI] Targeting Bottle #1 (Current volume: 0/1000 mL)
+2026-12-07 23:37:56,379 [ERROR] Unexpected error during sample cycle
+Traceback (most recent call last):
+  File "/usr/lib/python3/dist-packages/serial/serialposix.py", line 322, in open
+    self.fd = os.open(self.portstr, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+FileNotFoundError: [Errno 2] No such file or directory: 'usb-FTDI_FT232R_USB_UART_BG04FVDI-if00-port0'
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/f2f/Documents/wq_system/isco_controller.py", line 312, in take_tracked_sample
+    with serial.Serial(
+  File "/usr/lib/python3/dist-packages/serial/serialutil.py", line 244, in __init__
+    self.open()
+  File "/usr/lib/python3/dist-packages/serial/serialposix.py", line 325, in open
+    raise SerialException(msg.errno, "could not open port {}: {}".format(self._port, msg))
+serial.serialutil.SerialException: [Errno 2] could not open port usb-FTDI_FT232R_USB_UART_BG04FVDI-if00-port0: [Errno 2] No such file or directory: 'usb-FTDI_FT232R_USB_UART_BG04FVDI-if00-port0'
+2026-12-07 23:40:59,430 [INFO] [CLI] Targeting Bottle #1 (Current volume: 0/1000 mL)
+2026-12-07 23:40:59,431 [ERROR] Unexpected error during sample cycle
+Traceback (most recent call last):
+  File "/usr/lib/python3/dist-packages/serial/serialposix.py", line 322, in open
+    self.fd = os.open(self.portstr, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+FileNotFoundError: [Errno 2] No such file or directory: '/deve/serial/by-id/usb-FTDI_FT232R_USB_UART_BG04FVDI-if00-port0'
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/f2f/Documents/wq_system/isco_controller.py", line 312, in take_tracked_sample
+    with serial.Serial(
+  File "/usr/lib/python3/dist-packages/serial/serialutil.py", line 244, in __init__
+    self.open()
+  File "/usr/lib/python3/dist-packages/serial/serialposix.py", line 325, in open
+    raise SerialException(msg.errno, "could not open port {}: {}".format(self._port, msg))
+serial.serialutil.SerialException: [Errno 2] could not open port /deve/serial/by-id/usb-FTDI_FT232R_USB_UART_BG04FVDI-if00-port0: [Errno 2] No such file or directory: '/deve/serial/by-id/usb-FTDI_FT232R_USB_UART_BG04FVDI-if00-port0'
+2026-12-07 23:41:06,800 [INFO] [CLI] Targeting Bottle #1 (Current volume: 0/1000 mL)
+2026-12-07 23:41:06,801 [ERROR] Unexpected error during sample cycle
+Traceback (most recent call last):
+  File "/usr/lib/python3/dist-packages/serial/serialposix.py", line 322, in open
+    self.fd = os.open(self.portstr, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+FileNotFoundError: [Errno 2] No such file or directory: '/deve/serial/by-id/usb-FTDI_FT232R_USB_UART_BG04FVDI-if00-port0'
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/f2f/Documents/wq_system/isco_controller.py", line 312, in take_tracked_sample
+    with serial.Serial(
+  File "/usr/lib/python3/dist-packages/serial/serialutil.py", line 244, in __init__
+    self.open()
+  File "/usr/lib/python3/dist-packages/serial/serialposix.py", line 325, in open
+    raise SerialException(msg.errno, "could not open port {}: {}".format(self._port, msg))
+serial.serialutil.SerialException: [Errno 2] could not open port /deve/serial/by-id/usb-FTDI_FT232R_USB_UART_BG04FVDI-if00-port0: [Errno 2] No such file or directory: '/deve/serial/by-id/usb-FTDI_FT232R_USB_UART_BG04FVDI-if00-port0'
+2026-12-07 23:41:29,596 [INFO] [CLI] Targeting Bottle #1 (Current volume: 0/1000 mL)
+2026-12-07 23:41:34,636 [ERROR] Failed to wake ISCO 6712
+2026-12-07 23:46:57,598 [INFO] [CLI] Targeting Bottle #1 (Current volume: 0/1000 mL)
+2026-12-07 23:47:00,124 [INFO] Sampler awake on attempt 5: ?
+*** Model 6712  HW Rev:     C0  SW Rev: 3.01.0075  ID 1493719765 
+
+>
+2026-12-07 23:47:00,180 [INFO] Sampler status: STS=2
+2026-12-07 23:47:00,180 [INFO] Attempt 1/3: Sending BTL,1,SVO,150
+2026-12-07 23:47:01,733 [WARNING] Sample failed (SOR=2: Liquid lost during sample)
+2026-12-07 23:47:01,734 [INFO] Retrying in 10 seconds...
+2026-12-07 23:47:11,745 [INFO] Attempt 2/3: Sending BTL,1,SVO,150
+2026-12-07 23:47:11,857 [WARNING] Sample failed (SOR=-1: Unknown SOR code (-1))
+2026-12-07 23:47:11,858 [ERROR] Non-recoverable fault. Aborting retries.
+2026-12-08 10:40:50,165 [INFO] [CLI] Targeting Bottle #1 (Current volume: 0/1000 mL)
+2026-12-08 10:40:51,182 [INFO] Sampler awake on attempt 2: ?
+*** Model 6712  HW Rev:     C0  SW Rev: 3.01.0075  ID 1493719765 
+
+>
+2026-12-08 10:40:51,239 [INFO] Sampler status: STS=2
+2026-12-08 10:40:51,240 [INFO] Attempt 1/3: Sending BTL,1,SVO,150
+2026-12-08 10:40:51,801 [WARNING] Sample failed (SOR=3: Pump timeout)
+2026-12-08 10:40:51,802 [INFO] Retrying in 10 seconds...
+2026-12-08 10:41:01,813 [INFO] Attempt 2/3: Sending BTL,1,SVO,150
+2026-12-08 10:41:01,959 [WARNING] Sample failed (SOR=-1: Unknown SOR code (-1))
+2026-12-08 10:41:01,960 [ERROR] Non-recoverable fault. Aborting retries.
