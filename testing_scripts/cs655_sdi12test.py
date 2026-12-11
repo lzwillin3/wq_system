@@ -11,7 +11,7 @@ BAUD_RATE = 9600
 TIMEOUT = 2
 SENSOR_ADDRESS = "1"  # Confirmed from your output
 INTERVAL_SECONDS = 300  # 5 minutes
-CSV_FILE = "log_files/cs655_soil_log.csv"
+CSV_FILE = "testing_scripts/log_files/cs655_soil_log.csv"
 
 
 def find_liudr_adapter():

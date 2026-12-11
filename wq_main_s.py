@@ -1,3 +1,6 @@
+#Steps to instal latest version of python
+#https://aruljohn.com/blog/install-python-raspberry-pi-pyenv/
+
 #py -m pip install pymodbus
 #pip install gpiozero
 #pip install pyserial
