@@ -1,11 +1,12 @@
 import csv
+import importlib
 import os
 import re
 import time
 from datetime import datetime
 
-import serial
-import serial.tools.list_ports
+serial = importlib.import_module("serial")
+list_ports = importlib.import_module("serial.tools.list_ports")
 
 #PORT = "/dev/ttyUSB0"
 BAUD = 9600
@@ -27,7 +28,7 @@ PARAM_HEADERS = [
 
 def find_liudr_adapter():
     """Automatically locate the LiuDr adapter (FTDI VID 0x0403)."""
-    ports = serial.tools.list_ports.comports()
+    ports = list_ports.comports()
     for port in ports:
         if port.vid == 0x0403:
             return port.device
