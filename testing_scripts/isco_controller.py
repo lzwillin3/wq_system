@@ -26,9 +26,9 @@ RED_LED_GPIO = 23         # Physical Pin 16 -> 330Ω -> LED -> GND (Rack Full / 
 TOTAL_BOTTLES = 24          # 1, 2, 4, 8, 12, or 24 depending on your 6712 distributor rack
 BOTTLE_CAPACITY_ML = 1000   # Max mL per bottle before advancing to the next bottle
 
-STATE_FILE = "log_files/bottle_state.json"
-LOG_FILE = "log_files/isco_sampler.log"
-CSV_FILE = "log_files/isco_samples.csv"
+STATE_FILE = "testing_scripts/log_files/bottle_state.json"
+LOG_FILE = "testing_scripts/log_files/isco_sampler.log"
+CSV_FILE = "testing_scripts/log_files/isco_samples.csv"
 
 CSV_HEADERS = [
     "timestamp",
