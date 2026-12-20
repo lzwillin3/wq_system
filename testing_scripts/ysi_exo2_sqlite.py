@@ -1,3 +1,4 @@
+import glob
 import os
 import re
 import sqlite3
@@ -5,11 +6,13 @@ import time
 from datetime import UTC, datetime
 
 import serial
-from serial.tools import list_ports
+
+# from serial.tools import list_ports
 
 PORT = "/dev/ttyUSB0"
 BAUD = 9600
 INTERVAL_SEC = 300  # 5 minutes
+LIUDR_SERIAL_NUMBER = "D30GQN1R"
 DB_FILE = "/home/f2f/Documents/wq_system/testing_scripts/db/exo2_data.db"
 
 # Match these column names to the exact parameter order configured on your EXO2.
@@ -25,18 +28,38 @@ PARAM_COLUMNS = [
     "odo_pct",
 ]
 
-def find_liudr_adapter():
-    """Automatically locate the LiuDr SDI-12 USB adapter (FTDI VID 0x0403)."""
-    ports = list_ports.comports()
-    # 1. Prefer an FTDI device whose description/manufacturer matches SDI-12 or FT232
-    for port in ports:
-        if port.vid == 0x0403 and "SDI" in (port.description or "").upper():
-            return port.device
-    # 2. Fallback to any FTDI adapter (VID 0x0403)
-    for port in ports:
-        if port.vid == 0x0403:
-            return port.device
-    raise RuntimeError("LiuDr SDI-12 USB adapter (VID 0x0403) not found.")
+# def find_liudr_adapter():
+#     """Automatically locate the LiuDr SDI-12 USB adapter (FTDI VID 0x0403)."""
+#     ports = list_ports.comports()
+#     # 1. Prefer an FTDI device whose description/manufacturer matches SDI-12 or FT232
+#     for port in ports:
+#         if port.vid == 0x0403 and "SDI" in (port.description or "").upper():
+#             return port.device
+#     # 2. Fallback to any FTDI adapter (VID 0x0403)
+#     for port in ports:
+#         if port.vid == 0x0403:
+#             return port.device
+#     raise RuntimeError("LiuDr SDI-12 USB adapter (VID 0x0403) not found.")
+
+
+def find_liudr_adapter(serial_number: str | None = LIUDR_SERIAL_NUMBER) -> str | None:
+    """Locate the LiuDr adapter by persistent serial ID or FTDI VID 0x0403."""
+    if serial_number:
+        by_id_matches = glob.glob(f"/dev/serial/by-id/*{serial_number}*")
+        if by_id_matches:
+            return by_id_matches[0]
+
+    ftdi_ports = [p for p in serial.tools.list_ports.comports() if p.vid == 0x0403]
+
+    if serial_number:
+        for port in ftdi_ports:
+            if port.serial_number == serial_number:
+                return port.device
+
+    if not serial_number and ftdi_ports:
+        return ftdi_ports[0].device
+
+    return None
 
 
 def send_sdi12(ser, cmd, wait_sec=0.6):
@@ -161,7 +184,13 @@ def main():
                 insert_reading(DB_FILE, cols, ts_local, ts_utc, values)
                 print(f"[{ts_local}] Saved {len(values)} values to SQLite: {values}")
 
-        except (RuntimeError, ValueError, OSError, sqlite3.Error, serial.SerialException) as exc:
+        except (
+            RuntimeError,
+            ValueError,
+            OSError,
+            sqlite3.Error,
+            serial.SerialException,
+        ) as exc:
             print(f"[{ts_local}] ERROR: {exc}")
 
         elapsed = time.monotonic() - cycle_start
