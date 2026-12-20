@@ -3,19 +3,18 @@ import csv
 import json
 import logging
 import os
+import socket
 import sys
 import threading
 import time
 from datetime import datetime
 from typing import Union
 
-import serial
 from gpiozero import LED, Button
 
-# --- Hardware & Serial Configuration ---
-#SERIAL_PORT = "/dev/serial0"
-SERIAL_PORT = "/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_BG04FVDI-if00-port0"
-BAUD_RATE = 9600
+# --- Hardware & Serial Server Configuration (ADnet AN-IP-2-RS232-485-M) ---
+SERIAL_SERVER_IP = "192.168.4.24"  # Set to the static IP of your AN-IP-2-RS232-485-M
+SERIAL_SERVER_PORT = 40020           # Set to the TCP port mapped to the RS-232 terminal in Web UI
 
 RESET_BUTTON_GPIO = 17    # Physical Pin 11 -> GND (Resets bottle counter to #1)
 TRIGGER_BUTTON_GPIO = 27  # Physical Pin 13 -> GND (Triggers next sample)
@@ -26,9 +25,12 @@ RED_LED_GPIO = 23         # Physical Pin 16 -> 330Ω -> LED -> GND (Rack Full / 
 TOTAL_BOTTLES = 24          # 1, 2, 4, 8, 12, or 24 depending on your 6712 distributor rack
 BOTTLE_CAPACITY_ML = 1000   # Max mL per bottle before advancing to the next bottle
 
-STATE_FILE = "testing_scripts/log_files/bottle_state.json"
-LOG_FILE = "testing_scripts/log_files/isco_sampler.log"
-CSV_FILE = "testing_scripts/log_files/isco_samples.csv"
+LOG_DIR = "testing_scripts/log_files"
+os.makedirs(LOG_DIR, exist_ok=True)
+
+STATE_FILE = os.path.join(LOG_DIR, "bottle_state.json")
+LOG_FILE = os.path.join(LOG_DIR, "isco_sampler.log")
+CSV_FILE = os.path.join(LOG_DIR, "isco_samples.csv")
 
 CSV_HEADERS = [
     "timestamp",
@@ -46,9 +48,7 @@ CSV_HEADERS = [
     "raw_response",
 ]
 
-# Create a logger specific to this module
 logger = logging.getLogger(__name__)
-
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(message)s",
@@ -75,6 +75,94 @@ SOR_CODES = {
 }
 
 
+class TcpSerialBridge:
+    """Provides a pyserial-like interface over a raw TCP socket to the DIN-rail serial server."""
+
+    def __init__(self, host: str, port: int, timeout: float = 90.0, connect_timeout: float = 5.0):
+        self.host = host
+        self.port = port
+        self.timeout = timeout
+        self.connect_timeout = connect_timeout
+        self.sock: Union[socket.socket, None] = None
+
+    def __enter__(self) -> "TcpSerialBridge":
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        self.sock.settimeout(self.connect_timeout)
+        self.sock.connect((self.host, self.port))
+        self.sock.settimeout(self.timeout)
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        if self.sock:
+            try:
+                self.sock.close()
+            except OSError:
+                pass
+            self.sock = None
+
+    def reset_input_buffer(self):
+        """Drain any stale bytes currently buffered in the TCP socket."""
+        if not self.sock:
+            return
+        self.sock.setblocking(False)
+        try:
+            while self.sock.recv(1024):
+                pass
+        except (BlockingIOError, InterruptedError):
+            pass
+        finally:
+            self.sock.setblocking(True)
+            self.sock.settimeout(self.timeout)
+
+    def write(self, data: bytes):
+        if not self.sock:
+            raise OSError("TCP serial socket is not connected")
+        self.sock.sendall(data)
+
+    def read_until(self, terminator: bytes = b"\r") -> bytes:
+        if not self.sock:
+            raise OSError("TCP serial socket is not connected")
+        buf = bytearray()
+        deadline = time.monotonic() + self.timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            self.sock.settimeout(remaining)
+            try:
+                chunk = self.sock.recv(1)
+            except socket.timeout:
+                break
+            if not chunk:
+                break
+            buf.extend(chunk)
+            if buf.endswith(terminator):
+                break
+        self.sock.settimeout(self.timeout)
+        return bytes(buf)
+
+    def read_available(self, wait_sec: float = 0.5) -> bytes:
+        """Wait briefly for incoming banner bytes and read everything available."""
+        if not self.sock:
+            return b""
+        time.sleep(wait_sec)
+        buf = bytearray()
+        self.sock.setblocking(False)
+        try:
+            while True:
+                chunk = self.sock.recv(1024)
+                if not chunk:
+                    break
+                buf.extend(chunk)
+        except (BlockingIOError, InterruptedError):
+            pass
+        finally:
+            self.sock.setblocking(True)
+            self.sock.settimeout(self.timeout)
+        return bytes(buf)
+
+
 class StatusIndicator:
     """Manages Green (Ready/Active) and Red (Rack Full/Error) status LEDs."""
 
@@ -84,7 +172,6 @@ class StatusIndicator:
         self.has_error = False
 
     def set_ready(self, rack_full: bool = False):
-        """Set steady LED state based on whether the rack has available bottles."""
         self.green.off()
         self.red.off()
         if rack_full or self.has_error:
@@ -93,19 +180,15 @@ class StatusIndicator:
             self.green.on()
 
     def set_pumping(self):
-        """Blink green LED while a sample cycle is actively running."""
         self.red.off()
         self.green.blink(on_time=1, off_time=1, background=True)
 
-   
     def set_error(self):
-        """Turn on solid red LED for hardware/serial faults or full rack."""
         self.has_error = True
         self.green.off()
         self.red.on()
 
     def clear_error(self, rack_full: bool = False):
-        """Clear error state (e.g., when reset switch is pressed)."""
         self.has_error = False
         self.set_ready(rack_full=rack_full)
 
@@ -138,8 +221,8 @@ class BottleTracker:
             try:
                 with open(self.state_file, "r", encoding="utf-8") as f:
                     data = json.load(f)
-                    if "current_bottle" in data and "current_volume_ml" in data:
-                        return data
+                if "current_bottle" in data and "current_volume_ml" in data:
+                    return data
             except (json.JSONDecodeError, OSError) as e:
                 logger.warning(f"Corrupt state file, reinitializing: {e}")
 
@@ -153,8 +236,10 @@ class BottleTracker:
         return default_state
 
     def _save_state(self, state_data: dict):
-        with open(self.state_file, "w", encoding="utf-8") as f:
+        tmp_file = f"{self.state_file}.tmp"
+        with open(tmp_file, "w", encoding="utf-8") as f:
             json.dump(state_data, f, indent=2)
+        os.replace(tmp_file, self.state_file)
 
     @property
     def is_rack_full(self) -> bool:
@@ -163,6 +248,10 @@ class BottleTracker:
 
     def reset(self):
         """Reset tracking to Bottle #1 and clear any error/full LED states."""
+        if sampler_busy_lock.locked():
+            logger.warning("Ignored reset switch: Sampler is currently busy running a sample cycle.")
+            return
+
         with self.lock:
             self.state = {
                 "current_bottle": 1,
@@ -172,6 +261,7 @@ class BottleTracker:
             }
             self._save_state(self.state)
             logger.info("BOTTLE TRACKER RESET: Ready at Bottle #1 (0 mL).")
+
         if self.indicator:
             self.indicator.clear_error(rack_full=False)
 
@@ -196,6 +286,7 @@ class BottleTracker:
                 logger.info(f"Auto-advanced to Bottle #{bottle} to prevent overflow.")
 
             return bottle, vol
+
     def record_sample(self, deposited_ml: int, force_advance: bool = False) -> int:
         with self.lock:
             self.state["current_volume_ml"] += deposited_ml
@@ -205,7 +296,8 @@ class BottleTracker:
                 if self.state["current_bottle"] >= self.total_bottles:
                     self.state["rack_full"] = True
                     logger.warning(
-                        f"RACK FULL: All {self.total_bottles} bottles filled! Replace bottles and press reset switch."
+                        f"RACK FULL: All {self.total_bottles} bottles filled! "
+                        "Replace bottles and press reset switch."
                     )
                 else:
                     self.state["current_bottle"] += 1
@@ -216,7 +308,6 @@ class BottleTracker:
 
             self._save_state(self.state)
             return new_vol
-
 
 
 def log_to_csv(row: dict):
@@ -243,7 +334,7 @@ def parse_isco_response(raw: str) -> dict:
 
 
 def send_isco_command(
-    ser: serial.Serial, cmd_body: str, use_checksum: bool = True
+    conn: TcpSerialBridge, cmd_body: str, use_checksum: bool = True
 ) -> tuple[dict, str]:
     if use_checksum:
         prefix = f"{cmd_body},CS,"
@@ -252,24 +343,23 @@ def send_isco_command(
     else:
         full_cmd = f"{cmd_body}\r"
 
-    ser.reset_input_buffer()
-    ser.write(full_cmd.encode("ascii"))
-    ser.flush()
+    conn.reset_input_buffer()
+    conn.write(full_cmd.encode("ascii"))
+    raw_response = conn.read_until(b"\r").decode("ascii", errors="replace").strip()
 
-    raw_response = ser.read_until(b"\r").decode("ascii", errors="replace").strip()
     if not raw_response:
         raise TimeoutError(f"Timed out waiting for response to command: {cmd_body}")
 
     return parse_isco_response(raw_response), raw_response
 
 
-def wake_sampler(ser: serial.Serial, max_attempts: int = 10) -> bool:
+def wake_sampler(conn: TcpSerialBridge, max_attempts: int = 10) -> bool:
+    conn.reset_input_buffer()
     for attempt in range(1, max_attempts + 1):
-        ser.write(b"?")
-        ser.flush()
-        time.sleep(0.5)
-        if ser.in_waiting > 0:
-            banner = ser.read(ser.in_waiting).decode("ascii", errors="replace").strip()
+        conn.write(b"?")
+        raw_banner = conn.read_available(wait_sec=0.5)
+        if raw_banner:
+            banner = raw_banner.decode("ascii", errors="replace").strip()
             logger.info(f"Sampler awake on attempt {attempt}: {banner}")
             return True
     return False
@@ -277,22 +367,28 @@ def wake_sampler(ser: serial.Serial, max_attempts: int = 10) -> bool:
 
 sampler_busy_lock = threading.Lock()
 
+
 def take_tracked_sample(
     tracker: BottleTracker,
     indicator: StatusIndicator,
     volume_ml: int,
+    server_ip: str = SERIAL_SERVER_IP,
+    server_port: int = SERIAL_SERVER_PORT,
     trigger_source: str = "CLI",
     one_sample_per_bottle: bool = False,
     max_retries: int = 3,
     retry_delay_sec: int = 10,
     cycle_timeout_sec: float = 90.0,
 ) -> bool:
-    """Trigger a sample into the next tracked bottle and update LEDs, state, and CSV."""
+    """Trigger a sample over TCP-to-RS232 and update LEDs, state, and CSV."""
     if not sampler_busy_lock.acquire(blocking=False):
         logger.warning(
             f"Ignored {trigger_source} trigger: Sampler is currently busy running a sample cycle."
         )
         return False
+
+    bottle_num = None
+    current_vol = 0
 
     try:
         bottle_num, current_vol = tracker.get_target_bottle(volume_ml)
@@ -305,20 +401,17 @@ def take_tracked_sample(
 
         indicator.set_pumping()
         logger.info(
-            f"[{trigger_source}] Targeting Bottle #{bottle_num} "
+            f"[{trigger_source}] Targeting Bottle #{bottle_num} via {server_ip}:{server_port} "
             f"(Current volume: {current_vol}/{tracker.bottle_capacity_ml} mL)"
         )
 
-        with serial.Serial(
-            port=SERIAL_PORT,
-            baudrate=BAUD_RATE,
-            bytesize=serial.EIGHTBITS,
-            parity=serial.PARITY_NONE,
-            stopbits=serial.STOPBITS_ONE,
+        with TcpSerialBridge(
+            host=server_ip,
+            port=server_port,
             timeout=cycle_timeout_sec,
-        ) as ser:
-            if not wake_sampler(ser):
-                msg = "Failed to wake ISCO 6712"
+        ) as conn:
+            if not wake_sampler(conn):
+                msg = f"Failed to wake ISCO 6712 via {server_ip}:{server_port}"
                 logger.error(msg)
                 log_to_csv(
                     {
@@ -340,7 +433,7 @@ def take_tracked_sample(
                 indicator.set_error()
                 return False
 
-            status_resp, _ = send_isco_command(ser, "STS,2")
+            status_resp, _ = send_isco_command(conn, "STS,2")
             logger.info(f"Sampler status: STS={status_resp.get('STS', 'UNKNOWN')}")
 
             for attempt in range(1, max_retries + 1):
@@ -349,9 +442,9 @@ def take_tracked_sample(
                 attempt_ts = datetime.now().isoformat(timespec="seconds")
 
                 try:
-                    resp, raw_resp = send_isco_command(ser, cmd)
+                    resp, raw_resp = send_isco_command(conn, cmd)
                 except TimeoutError as e:
-                    logger.warning(f"Serial timeout on attempt {attempt}: {e}")
+                    logger.warning(f"TCP/Serial timeout on attempt {attempt}: {e}")
                     log_to_csv(
                         {
                             "timestamp": attempt_ts,
@@ -386,9 +479,10 @@ def take_tracked_sample(
                         deposited_ml=actual_vol,
                         force_advance=one_sample_per_bottle,
                     )
-                elif sor_code == 10:  # Bottle full / overflow error code on ISCO
+                elif sor_code == 10:
                     updated_vol = tracker.record_sample(
-                        deposited_ml=0, force_advance=True
+                        deposited_ml=0,
+                        force_advance=True,
                     )
                 else:
                     updated_vol = current_vol
@@ -433,18 +527,60 @@ def take_tracked_sample(
             indicator.set_error()
             return False
 
+    except OSError as e:
+        msg = f"Network error connecting to serial server {server_ip}:{server_port}: {e}"
+        logger.error(msg)
+        if bottle_num is not None:
+            log_to_csv(
+                {
+                    "timestamp": datetime.now().isoformat(timespec="seconds"),
+                    "trigger_source": trigger_source,
+                    "bottle_num": bottle_num,
+                    "bottle_volume_after_ml": current_vol,
+                    "requested_volume_ml": volume_ml,
+                    "actual_volume_ml": 0,
+                    "attempt": 0,
+                    "success": False,
+                    "sor_code": "NET_ERROR",
+                    "sor_description": msg,
+                    "isco_id": "",
+                    "isco_time": "",
+                    "raw_response": "",
+                }
+            )
+        indicator.set_error()
+        return False
+
     except Exception:
         logger.exception("Unexpected error during sample cycle")
         indicator.set_error()
         return False
+
     finally:
         sampler_busy_lock.release()
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="ISCO 6712 Dual-Button & LED Controller")
+    parser = argparse.ArgumentParser(
+        description="ISCO 6712 Dual-Button & LED Controller (Ethernet Serial Server)"
+    )
     parser.add_argument(
-        "--volume", type=int, default=150, help="Sample volume in mL (default: 150)"
+        "--ip",
+        type=str,
+        default=SERIAL_SERVER_IP,
+        help=f"IP address of AN-IP-2-RS232-485-M serial server (default: {SERIAL_SERVER_IP})",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=SERIAL_SERVER_PORT,
+        help=f"TCP port for RS-232 channel on serial server (default: {SERIAL_SERVER_PORT})",
+    )
+    parser.add_argument(
+        "--volume",
+        type=int,
+        default=150,
+        help="Sample volume in mL (default: 150)",
     )
     parser.add_argument(
         "--single-per-bottle",
@@ -475,6 +611,7 @@ if __name__ == "__main__":
     trigger_button = Button(TRIGGER_BUTTON_GPIO, pull_up=True, bounce_time=0.2)
 
     reset_button.when_pressed = tracker.reset
+
     if args.reset or bool(getattr(reset_button, "is_pressed", False)):
         tracker.reset()
 
@@ -485,6 +622,8 @@ if __name__ == "__main__":
                 "tracker": tracker,
                 "indicator": indicator,
                 "volume_ml": args.volume,
+                "server_ip": args.ip,
+                "server_port": args.port,
                 "trigger_source": "GPIO_TRIGGER",
                 "one_sample_per_bottle": args.single_per_bottle,
             },
@@ -495,8 +634,9 @@ if __name__ == "__main__":
 
     if args.daemon:
         logger.info(
-            f"Daemon active: Green LED=GPIO {GREEN_LED_GPIO}, Red LED=GPIO {RED_LED_GPIO}, "
-            f"Trigger=GPIO {TRIGGER_BUTTON_GPIO}, Reset=GPIO {RESET_BUTTON_GPIO}."
+            f"Daemon active ({args.ip}:{args.port}): Green LED=GPIO {GREEN_LED_GPIO}, "
+            f"Red LED=GPIO {RED_LED_GPIO}, Trigger=GPIO {TRIGGER_BUTTON_GPIO}, "
+            f"Reset=GPIO {RESET_BUTTON_GPIO}."
         )
         try:
             while True:
@@ -506,12 +646,17 @@ if __name__ == "__main__":
         finally:
             indicator.cleanup()
     else:
-        success = take_tracked_sample(
-            tracker=tracker,
-            indicator=indicator,
-            volume_ml=args.volume,
-            trigger_source="CLI",
-            one_sample_per_bottle=args.single_per_bottle,
-        )
-        if not success:
-            sys.exit()
+        try:
+            success = take_tracked_sample(
+                tracker=tracker,
+                indicator=indicator,
+                volume_ml=args.volume,
+                server_ip=args.ip,
+                server_port=args.port,
+                trigger_source="CLI",
+                one_sample_per_bottle=args.single_per_bottle,
+            )
+            if not success:
+                sys.exit(1)
+        finally:
+            indicator.cleanup()
