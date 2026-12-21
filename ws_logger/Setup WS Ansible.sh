@@ -2,7 +2,7 @@
 set -euo pipefail
 
 TARGET_DIR="ws_ansible"
-echo "Unpacking multi-station SDI-12 Ansible deployment package into ./${TARGET_DIR}/ ..."
+echo "Unpacking multi-station WS Ansible deployment package into ./${TARGET_DIR}/ ..."
 
 mkdir -p "${TARGET_DIR}/group_vars"
 mkdir -p "${TARGET_DIR}/host_vars"

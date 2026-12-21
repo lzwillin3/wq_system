@@ -14,13 +14,13 @@
 #   - "uart" : LiuDr miniUART SDI-12 module wired to Raspberry Pi UART (/dev/serial0 or /dev/ttyAMA0)
 #   - "auto" : Prefer USB FTDI adapter if present, otherwise fall back to configured UART port
 
-from collections import defaultdict
 import csv
 import glob
 import os
 import re
 import sqlite3
 import time
+from collections import defaultdict
 from datetime import datetime
 
 import serial
@@ -44,7 +44,7 @@ CLIMAVUE_ADDRESS = os.getenv("WS_CLIMAVUE_ADDR", "2")
 # --- Storage Paths (1 TB External Drive Primary + microSD Fallback) ---
 PRIMARY_MOUNT_POINT = "/mnt/data_drive"
 PRIMARY_LOG_DIR = "/mnt/data_drive/wq_system/log_files"
-FALLBACK_LOG_DIR = "/home/f2f/wq_logger/wq_system/log_files"
+FALLBACK_LOG_DIR = "/home/f2f/wq_logger/wq_system/ws_logger/log_files"
 
 HEADERS = [
     "Station_ID",
@@ -209,7 +209,9 @@ def ensure_sqlite_schema(db_file: str) -> None:
 
 def reconcile_fallback_to_primary() -> int:
     """Move buffered rows from all microSD <STATION>_data_*.db files into matching annual primary DBs."""
-    fallback_dbs = sorted(glob.glob(os.path.join(FALLBACK_LOG_DIR, f"{STATION_ID}_data_*.db")))
+    fallback_dbs = sorted(
+        glob.glob(os.path.join(FALLBACK_LOG_DIR, f"{STATION_ID}_data_*.db"))
+    )
     if not fallback_dbs:
         return 0
 
@@ -234,7 +236,9 @@ def reconcile_fallback_to_primary() -> int:
 
             reconciled_ids: list[int] = []
             for year_str, year_rows in rows_by_year.items():
-                primary_db = os.path.join(PRIMARY_LOG_DIR, f"{STATION_ID}_data_{year_str}.db")
+                primary_db = os.path.join(
+                    PRIMARY_LOG_DIR, f"{STATION_ID}_data_{year_str}.db"
+                )
                 ensure_sqlite_schema(primary_db)
 
                 payloads = [r[1:] for r in year_rows]
@@ -255,7 +259,10 @@ def reconcile_fallback_to_primary() -> int:
                 total_reconciled += len(reconciled_ids)
 
         except sqlite3.Error as err:
-            print(f"[STORAGE] Warning: Could not reconcile {fallback_db} yet: {err}", flush=True)
+            print(
+                f"[STORAGE] Warning: Could not reconcile {fallback_db} yet: {err}",
+                flush=True,
+            )
 
     if total_reconciled > 0:
         print(
@@ -308,7 +315,10 @@ def log_error(
     """Append an error record to the active month's error CSV (with microSD fallback)."""
     now_dt = datetime.now()
     logged_at = now_dt.strftime("%Y-%m-%d %H:%M:%S")
-    print(f"[{logged_at}] [{STATION_ID}] ERROR ({component} - {error_type}): {details}", flush=True)
+    print(
+        f"[{logged_at}] [{STATION_ID}] ERROR ({component} - {error_type}): {details}",
+        flush=True,
+    )
 
     active_dir = get_active_log_dir(scheduled_timestamp=None)
     _, error_csv_file = get_monthly_csv_paths(now_dt, base_dir=active_dir)
@@ -317,7 +327,14 @@ def log_error(
         ensure_csv_with_header(error_csv_file, ERROR_HEADERS)
         with open(error_csv_file, mode="a", newline="") as f:
             csv.writer(f).writerow(
-                [STATION_ID, logged_at, scheduled_timestamp, component, error_type, details]
+                [
+                    STATION_ID,
+                    logged_at,
+                    scheduled_timestamp,
+                    component,
+                    error_type,
+                    details,
+                ]
             )
     except OSError:
         _, fb_error_csv = get_monthly_csv_paths(now_dt, base_dir=FALLBACK_LOG_DIR)
@@ -325,10 +342,20 @@ def log_error(
             ensure_csv_with_header(fb_error_csv, ERROR_HEADERS)
             with open(fb_error_csv, mode="a", newline="") as f:
                 csv.writer(f).writerow(
-                    [STATION_ID, logged_at, scheduled_timestamp, component, error_type, details]
+                    [
+                        STATION_ID,
+                        logged_at,
+                        scheduled_timestamp,
+                        component,
+                        error_type,
+                        details,
+                    ]
                 )
         except OSError as fb_err:
-            print(f"[{logged_at}] CRITICAL: Could not write error CSV: {fb_err}", flush=True)
+            print(
+                f"[{logged_at}] CRITICAL: Could not write error CSV: {fb_err}",
+                flush=True,
+            )
 
 
 def init_storage() -> None:
@@ -407,6 +434,7 @@ def log_combined_reading(
 
 
 # --- LiuDr USB & UART Adapter Discovery ---
+
 
 def find_liudr_usb_port(serial_number: str | None = LIUDR_SERIAL_NUMBER) -> str | None:
     """Locate a LiuDr USB-to-SDI-12 adapter by persistent FTDI serial ID or FTDI VID 0x0403."""
@@ -498,14 +526,18 @@ def trigger_sdi12_measurement(
     if not resp.startswith(address):
         return None
 
-    wait_seconds = int(resp[1:4]) if len(resp) >= 4 and resp[1:4].isdigit() else default_wait
+    wait_seconds = (
+        int(resp[1:4]) if len(resp) >= 4 and resp[1:4].isdigit() else default_wait
+    )
     expected_count = int(resp[4:]) if len(resp) >= 5 and resp[4:].isdigit() else 0
 
     time.sleep(wait_seconds + 0.5)
     return expected_count
 
 
-def read_cs655(ser: serial.Serial, address: str) -> tuple[list[float] | None, str | None]:
+def read_cs655(
+    ser: serial.Serial, address: str
+) -> tuple[list[float] | None, str | None]:
     """Read all 6 CS655 parameters using aM3! across D0!..D3!. Returns (values, error_reason)."""
     expected = trigger_sdi12_measurement(ser, address, cmd="M3!", default_wait=2)
     if expected is None:
@@ -533,7 +565,9 @@ def read_cs655(ser: serial.Serial, address: str) -> tuple[list[float] | None, st
     return values[:6], None
 
 
-def read_climavue50(ser: serial.Serial, address: str) -> tuple[list[float] | None, str | None]:
+def read_climavue50(
+    ser: serial.Serial, address: str
+) -> tuple[list[float] | None, str | None]:
     """Read all 18 ClimaVue 50 G2 parameters using aC!. Returns (values, error_reason)."""
     expected = trigger_sdi12_measurement(ser, address, cmd="C!", default_wait=2)
     if expected is None:
@@ -575,7 +609,7 @@ def get_next_interval_epoch(interval_seconds: int = INTERVAL_SECONDS) -> float:
 def main() -> None:
     try:
         init_storage()
-    except Exception as init_err:
+    except (OSError, sqlite3.Error) as init_err:
         log_error("STARTUP", "StorageInit", type(init_err).__name__, str(init_err))
         raise
 
@@ -586,7 +620,9 @@ def main() -> None:
     print(f"  ClimaVue50 Addr: {CLIMAVUE_ADDRESS}")
     print(f"  Active Storage:  {active_dir}")
     print(f"  Fallback Dir:    {FALLBACK_LOG_DIR}")
-    print(f"  LiuDr Mode:      {LIUDR_MODE} (detected: {detected_kind} -> {detected_port or 'NONE'})")
+    print(
+        f"  LiuDr Mode:      {LIUDR_MODE} (detected: {detected_kind} -> {detected_port or 'NONE'})"
+    )
     print(f"  USB Serial ID:   {LIUDR_SERIAL_NUMBER or 'AUTO'}")
     print(f"  UART Port:       {LIUDR_UART_PORT}", flush=True)
 
@@ -626,7 +662,10 @@ def main() -> None:
 
                 if cs655_err:
                     log_error(
-                        timestamp, f"CS655_Addr_{CS655_ADDRESS}", "SensorReadFailed", cs655_err
+                        timestamp,
+                        f"CS655_Addr_{CS655_ADDRESS}",
+                        "SensorReadFailed",
+                        cs655_err,
                     )
 
                 if climavue_err:
@@ -659,18 +698,20 @@ def main() -> None:
 
             except serial.SerialException as e:
                 log_error(
-                    timestamp, "SerialPort", "SerialException", f"{adapter_kind}:{port}: {e}"
+                    timestamp,
+                    "SerialPort",
+                    "SerialException",
+                    f"{adapter_kind}:{port}: {e}",
                 )
             except sqlite3.Error as e:
                 log_error(timestamp, "SQLiteDB", "SQLiteError", str(e))
             except OSError as e:
                 log_error(timestamp, "FileSystem", "OSError", str(e))
-            except Exception as e:
+            except (ValueError, TypeError, IndexError, KeyError, RuntimeError) as e:
                 log_error(timestamp, "LoggerLoop", type(e).__name__, str(e))
 
     except KeyboardInterrupt:
-        print("
-Logging stopped by user.")
+        print("Logging stopped by user.")
 
 
 if __name__ == "__main__":
