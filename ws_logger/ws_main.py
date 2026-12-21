@@ -42,8 +42,8 @@ CS655_ADDRESS = os.getenv("WS_CS655_ADDR", "1")
 CLIMAVUE_ADDRESS = os.getenv("WS_CLIMAVUE_ADDR", "2")
 
 # --- Storage Paths (1 TB External Drive Primary + microSD Fallback) ---
-PRIMARY_MOUNT_POINT = "/mnt/data_drive"
-PRIMARY_LOG_DIR = "/mnt/data_drive/wq_system/log_files"
+PRIMARY_MOUNT_POINT = "/mnt/ssd01"
+PRIMARY_LOG_DIR = "/mnt/ssd01/wq_system/log_files"
 FALLBACK_LOG_DIR = "/home/f2f/wq_logger/wq_system/ws_logger/log_files"
 
 HEADERS = [
@@ -153,8 +153,11 @@ def ensure_sqlite_schema(db_file: str) -> None:
     """Initialize WAL mode, sensor_readings table, and UNIQUE timestamp index."""
     os.makedirs(os.path.dirname(db_file), exist_ok=True)
     with sqlite3.connect(db_file, timeout=10.0) as conn:
-        conn.execute("PRAGMA journal_mode=WAL;")
-        conn.execute("PRAGMA synchronous=NORMAL;")
+        journal_mode = "DELETE" if db_file.startswith(PRIMARY_MOUNT_POINT) else "WAL"
+        conn.execute(f"PRAGMA journal_mode={journal_mode};")
+        conn.execute("PRAGMA synchronous=FULL;")
+        #conn.execute("PRAGMA journal_mode=WAL;")        
+        #conn.execute("PRAGMA synchronous=NORMAL;")        
         conn.execute("PRAGMA cache_size = -2000;")
         conn.execute(
             """
@@ -696,17 +699,15 @@ def main() -> None:
                         flush=True,
                     )
 
-            except serial.SerialException as e:
+            except (serial.SerialException, OSError) as e:
                 log_error(
                     timestamp,
                     "SerialPort",
-                    "SerialException",
+                    type(e).__name__,
                     f"{adapter_kind}:{port}: {e}",
                 )
             except sqlite3.Error as e:
                 log_error(timestamp, "SQLiteDB", "SQLiteError", str(e))
-            except OSError as e:
-                log_error(timestamp, "FileSystem", "OSError", str(e))
             except (ValueError, TypeError, IndexError, KeyError, RuntimeError) as e:
                 log_error(timestamp, "LoggerLoop", type(e).__name__, str(e))
 
