@@ -15,6 +15,8 @@
 #   - "auto" : Prefer USB FTDI adapter if present, otherwise fall back to configured UART port
 
 import csv
+import errno
+import fcntl
 import glob
 import os
 import re
@@ -117,6 +119,7 @@ DATA_COLUMNS = [
 ]
 
 _using_fallback_storage = False
+USBDEVFS_RESET = 21780  # _IO('U', 20)
 
 
 def ensure_csv_with_header(filepath: str, headers: list[str]) -> None:
@@ -156,8 +159,8 @@ def ensure_sqlite_schema(db_file: str) -> None:
         journal_mode = "DELETE" if db_file.startswith(PRIMARY_MOUNT_POINT) else "WAL"
         conn.execute(f"PRAGMA journal_mode={journal_mode};")
         conn.execute("PRAGMA synchronous=FULL;")
-        #conn.execute("PRAGMA journal_mode=WAL;")        
-        #conn.execute("PRAGMA synchronous=NORMAL;")        
+        # conn.execute("PRAGMA journal_mode=WAL;")
+        # conn.execute("PRAGMA synchronous=NORMAL;")
         conn.execute("PRAGMA cache_size = -2000;")
         conn.execute(
             """
@@ -193,18 +196,24 @@ def ensure_sqlite_schema(db_file: str) -> None:
             );
             """
         )
-        conn.execute(
-            """
-            DELETE FROM sensor_readings
-            WHERE id NOT IN (
-                SELECT MIN(id) FROM sensor_readings GROUP BY station_id, timestamp
-            );
-            """
-        )
-        conn.execute(
-            "CREATE UNIQUE INDEX IF NOT EXISTS idx_readings_station_ts_unique "
-            "ON sensor_readings(station_id, timestamp);"
-        )
+        # Only run one-time deduplication if the unique index doesn't exist yet
+        idx_exists = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_readings_station_ts_unique';"
+        ).fetchone()
+        if not idx_exists:
+            conn.execute(
+                """
+                DELETE FROM sensor_readings
+                WHERE id NOT IN (
+                    SELECT MIN(id) FROM sensor_readings GROUP BY station_id, timestamp
+                );
+                """
+            )
+            conn.execute(
+                "CREATE UNIQUE INDEX idx_readings_station_ts_unique "
+                "ON sensor_readings(station_id, timestamp);"
+            )
+
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_readings_synced ON sensor_readings(synced);"
         )
@@ -439,6 +448,29 @@ def log_combined_reading(
 # --- LiuDr USB & UART Adapter Discovery ---
 
 
+def reset_usb_serial_device(port_path: str) -> bool:
+    """Issue a kernel USBDEVFS_RESET to the parent USB device of a ttyUSB port."""
+    try:
+        real_tty = os.path.basename(os.path.realpath(port_path))
+        sys_usb_path = os.path.realpath(f"/sys/class/tty/{real_tty}/device/../..")
+        busnum_file = os.path.join(sys_usb_path, "busnum")
+        devnum_file = os.path.join(sys_usb_path, "devnum")
+        if not (os.path.exists(busnum_file) and os.path.exists(devnum_file)):
+            return False
+
+        with open(busnum_file) as f:
+            busnum = int(f.read().strip())
+        with open(devnum_file) as f:
+            devnum = int(f.read().strip())
+
+        usb_dev_node = f"/dev/bus/usb/{busnum:03d}/{devnum:03d}"
+        with open(usb_dev_node, "wb") as usb_fd:
+            fcntl.ioctl(usb_fd, USBDEVFS_RESET, 0)
+        return True
+    except OSError:
+        return False
+
+
 def find_liudr_usb_port(serial_number: str | None = LIUDR_SERIAL_NUMBER) -> str | None:
     """Locate a LiuDr USB-to-SDI-12 adapter by persistent FTDI serial ID or FTDI VID 0x0403."""
     if serial_number:
@@ -553,8 +585,13 @@ def read_cs655(
     for d_idx in range(4):
         if len(values) >= target_count:
             break
-        last_raw = send_sdi12_command(ser, f"{address}D{d_idx}!")
-        chunk = parse_sdi12_values(last_raw, address)
+        chunk: list[float] = []
+        for _ in range(3):
+            last_raw = send_sdi12_command(ser, f"{address}D{d_idx}!")
+            chunk = parse_sdi12_values(last_raw, address)
+            if chunk:
+                break
+            time.sleep(0.3)
         if not chunk:
             break
         values.extend(chunk)
@@ -654,14 +691,47 @@ def main() -> None:
                 continue
 
             try:
-                with serial.Serial(port, BAUD_RATE, timeout=TIMEOUT) as ser:
-                    # USB FTDI adapters reset/settle on DTR open (~2.5s); miniUART needs only ~0.2s
-                    time.sleep(2.5 if adapter_kind == "usb" else 0.2)
-                    ser.reset_input_buffer()
+                cs655_vals = None
+                cs655_err = None
+                climavue_vals = None
+                climavue_err = None
+                for attempt in range(2):
+                    try:
+                        with serial.Serial(port, BAUD_RATE, timeout=TIMEOUT) as ser:
+                            # USB FTDI adapters reset/settle on DTR open (~2.5s); miniUART needs only ~0.2s
+                            time.sleep(2.5 if adapter_kind == "usb" else 0.2)
+                            ser.reset_input_buffer()
 
-                    cs655_vals, cs655_err = read_cs655(ser, CS655_ADDRESS)
-                    time.sleep(0.2)
-                    climavue_vals, climavue_err = read_climavue50(ser, CLIMAVUE_ADDRESS)
+                            cs655_vals, cs655_err = read_cs655(ser, CS655_ADDRESS)
+                            time.sleep(0.2)
+                            climavue_vals, climavue_err = read_climavue50(
+                                ser, CLIMAVUE_ADDRESS
+                            )
+                        break
+                    except (serial.SerialException, OSError) as ser_err:
+                        err_msg = str(ser_err)
+                        is_eio = (
+                            getattr(ser_err, "errno", None) == errno.EIO
+                            or "[Errno 5]" in err_msg
+                            or "Input/output error" in err_msg
+                        )  
+                        if (
+                            attempt == 0
+                            and is_eio
+                            and adapter_kind == "usb"
+                        ):
+                            print(
+                                f"[{timestamp}] [{STATION_ID}] Errno 5 on {port}; resetting USB device and retrying...",
+                                flush=True,
+                            )
+                            reset_usb_serial_device(port)
+                            time.sleep(2.5)
+                            port, adapter_kind = resolve_liudr_adapter()
+                            if not port:
+                                raise
+                        else:
+                            raise
+
 
                 if cs655_err:
                     log_error(
