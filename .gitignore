@@ -1,3 +1,7 @@
 # Ignore all log and CSV data files
 *.log
 *.csv
+
+__pycache__/
+*.py[cod]
+__
