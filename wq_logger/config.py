@@ -1,11 +1,13 @@
 import os
+from zoneinfo import ZoneInfo
 
 # --- Station & Timing Configuration ---
 STATION_ID = os.getenv("WQ_STATION_ID", "WQ_L01")
+LOCAL_TZ = ZoneInfo("America/Chicago")
 
 BAUD_RATE = 9600
 TIMEOUT = 2
-POLL_INTERVAL_SECONDS = 60    # 1 minute: live CS451 console readout
+POLL_INTERVAL_SECONDS = 60    # 1 minute: live CS451 / Bubbler readout
 LOG_INTERVAL_SECONDS = 300    # 5 minutes: full EXO2 + CS451 + ISCO STS,1 log
 
 # --- LiuDr SDI-12 Interface Configuration ---
@@ -17,12 +19,69 @@ LIUDR_UART_PORT = os.getenv("WQ_LIUDR_UART_PORT", "/dev/serial0").strip()
 EXO2_ADDRESS = os.getenv("WQ_EXO2_ADDR", "0")
 CS451_ADDRESS = os.getenv("WQ_CS451_ADDR", "1")
 
+# --- LoRa Serial Discovery Exclusions ---
+EXCLUDED_LORA_SERIALS = tuple(
+    s.strip()
+    for s in os.getenv("LORA_EXCLUDED_SERIALS", f"{LIUDR_SERIAL_NUMBER},BG04FVDI").split(",")
+    if s.strip()
+)
+
 # --- Storage Paths (1 TB External Drive Primary + microSD Fallback) ---
 PRIMARY_MOUNT_POINT = "/mnt/ssd01"
 PRIMARY_LOG_DIR = "/mnt/ssd01/wq_system/log_files"
 FALLBACK_LOG_DIR = "/home/f2f/wq_logger/wq_system/wq_logger/log_files"
+BASE_SYSTEM_DIR = "/mnt/ssd01/wq_system"
+RATING_CSV = os.getenv("WQ_RATING_CSV", f"{BASE_SYSTEM_DIR}/config/stage_discharge_table.csv")
+FLEET_STATE_FILE = os.getenv("WQ_FLEET_STATE_FILE", f"{PRIMARY_LOG_DIR}/isco_fleet_state.json")
+FLEET_SAMPLE_CSV = os.getenv("WQ_FLEET_SAMPLE_CSV", f"{PRIMARY_LOG_DIR}/isco_fleet_samples.csv")
+BUBBLER_HYDRO_CSV = os.getenv("WQ_BUBBLER_HYDRO_CSV", f"{PRIMARY_LOG_DIR}/bubbler_hydro_log.csv")
+HACH_WQ_CSV = os.getenv("WQ_HACH_WQ_CSV", f"{PRIMARY_LOG_DIR}/hach_wq_15min_log.csv")
+FLEET_LOG_FILE = os.getenv("WQ_FLEET_LOG_FILE", f"{PRIMARY_LOG_DIR}/isco_fleet_sampler.log")
 
-# --- Autosampler Configurations (Manual Button Trigger Only + 5-Min STS,1 Poll) ---
+# --- YSI Amazon Bubbler Connection Settings ---
+BUBBLER_MODBUS_HOST = os.getenv("WQ_BUBBLER_HOST", "192.168.4.27")
+BUBBLER_MODBUS_PORT = int(os.getenv("WQ_BUBBLER_PORT", "502"))
+BUBBLER_MODBUS_UNIT_ID = int(os.getenv("WQ_BUBBLER_UNIT_ID", "1"))
+BUBBLER_LEVEL_REG_ADDR = 17
+BUBBLER_WORD_SWAP = False
+BUBBLER_MODBUS_TIMEOUT = 5.0
+BUBBLER_SDI12_FALLBACK = True
+BUBBLER_SDI12_PORT = os.getenv(
+    "WQ_BUBBLER_SDI12_PORT",
+    "/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_D30GQN1R-if00-port0",
+)
+BUBBLER_SDI12_ADDR = os.getenv("WQ_BUBBLER_SDI12_ADDR", "3")
+
+# --- Hach SC4500 Controller (Modbus TCP Virtual Slaves) ---
+HACH_MODBUS_HOST = os.getenv("WQ_HACH_HOST", "192.168.4.30")
+HACH_MODBUS_PORT = int(os.getenv("WQ_HACH_PORT", "502"))
+HACH_NITRATAX_UNIT_ID = 1
+HACH_SOLITAX_UNIT_ID = 2
+HACH_NITRATAX_REG_ADDR = 0
+HACH_SOLITAX_REG_ADDR = 0
+HACH_SOLITAX_SS_REG_ADDR = 2
+HACH_WORD_SWAP = False
+HACH_MODBUS_TIMEOUT = 5.0
+
+# --- Storm Trigger, Rotation & Composite Constants ---
+STORM_START_STAGE_FT = 2.0
+STORM_STOP_STAGE_FT = 1.75
+STORM_RECESSION_HOLD_SEC = 1800
+MIN_STAGE_FT = 0.25
+BOTTLE_WINDOW_MIN = 90
+TIME_INTERVAL_MIN = 15
+DISCRETE_ALIQUOT_ML = 800
+AS3_BOTTLE_USABLE_ML = 900
+DESIGN_STAGE_FT = 9.0
+DESIGN_FLOW_CFS = 349.0
+PULSE_VOLUME_CUFT = 210000.0
+FLOW_PACED_ALIQUOT_ML = 100
+MAX_ALIQUOT_ML = 150
+MIN_ALIQUOT_ML = 20
+ISCO_CONNECT_TIMEOUT = 5.0
+ISCO_RESPONSE_TIMEOUT = 90.0
+
+# --- Autosampler Configurations (Existing GPIO + Fleet TCP/USB Fallback) ---
 TOTAL_BOTTLES = 24
 BOTTLE_CAPACITY_ML = 1000
 HOLD_RESET_SECONDS = 3.0
@@ -33,36 +92,48 @@ AUTOSAMPLER_CONFIGS = [
         "name": "AS1_Blue_Base_Discrete",
         "color": "Blue",
         "mode": "base_discrete",
-        "ip": "192.168.4.24",
-        "port": 40020,
-        "button_gpio": 17,          # Physical Pin 11 -> GND
-        "led_gpio": 27,             # Physical Pin 13 -> 330Ω -> LED -> GND
+        "ip": os.getenv("WQ_AS1_IP", "192.168.4.24"),
+        "port": int(os.getenv("WQ_AS1_PORT", "40020")),
+        "fleet_tcp_port": int(os.getenv("WQ_AS1_FLEET_PORT", "4001")),
+        "usb_fallback": os.getenv("WQ_AS1_USB_FALLBACK") or None,
+        "usb_baud": 9600,
+        "button_gpio": 17,
+        "led_gpio": 27,
         "sample_volume_ml": 800,
-        "aliquots_per_bottle": 1,   # 1 x 800 mL = 800 mL per bottle
+        "aliquots_per_bottle": 1,
     },
     {
         "id": "AS2",
         "name": "AS2_Orange_Event_Discrete",
         "color": "Orange",
         "mode": "event_discrete",
-        "ip": "192.168.4.25",
-        "port": 40020,
-        "button_gpio": 22,          # Physical Pin 15 -> GND
-        "led_gpio": 23,             # Physical Pin 16 -> 330Ω -> LED -> GND
+        "ip": os.getenv("WQ_AS2_IP", "192.168.4.25"),
+        "port": int(os.getenv("WQ_AS2_PORT", "40020")),
+        "fleet_tcp_port": int(os.getenv("WQ_AS2_FLEET_PORT", "4001")),
+        "usb_fallback": os.getenv("WQ_AS2_USB_FALLBACK") or None,
+        "usb_baud": 9600,
+        "button_gpio": 22,
+        "led_gpio": 23,
         "sample_volume_ml": 800,
-        "aliquots_per_bottle": 1,   # 1 x 800 mL = 800 mL per bottle
+        "aliquots_per_bottle": 1,
     },
     {
         "id": "AS3",
         "name": "AS3_Green_Event_Composite",
         "color": "Green",
         "mode": "event_composite",
-        "ip": "192.168.4.26",
-        "port": 40020,
-        "button_gpio": 5,           # Physical Pin 29 -> GND
-        "led_gpio": 6,              # Physical Pin 31 -> 330Ω -> LED -> GND
+        "ip": os.getenv("WQ_AS3_IP", "192.168.4.26"),
+        "port": int(os.getenv("WQ_AS3_PORT", "40020")),
+        "fleet_tcp_port": int(os.getenv("WQ_AS3_FLEET_PORT", "4001")),
+        "usb_fallback": os.getenv(
+            "WQ_AS3_USB_FALLBACK",
+            "/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_BG04FVDI-if00-port0",
+        ),
+        "usb_baud": 9600,
+        "button_gpio": 5,
+        "led_gpio": 6,
         "sample_volume_ml": 125,
-        "aliquots_per_bottle": 6,   # 6 x 125 mL = 750 mL per composite bottle
+        "aliquots_per_bottle": 6,
     },
 ]
 
