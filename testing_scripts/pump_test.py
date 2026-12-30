@@ -2,7 +2,7 @@ from time import sleep
 
 from gpiozero import PWMOutputDevice
 
-# Hardware PWM pins wired to M1DCB2430RPE (A+ = GPIO 18, B+ = GPIO 13)
+# Hardware PWM pins wired to M1DCB2430RPE (A+ = GPIO 18 pin 12, B+ = GPIO 13 pin 33)
 fwd_pwm = PWMOutputDevice(18, frequency=3000)
 rev_pwm = PWMOutputDevice(13, frequency=3000)
 
